@@ -3001,8 +3001,7 @@ class MCPServerTask:
 
             if not psutil.pid_exists(pid):
                 continue  # this one is dead
-            return True  # alive (signal permission irrelevant for liveness)
-            return False  # at least one child alive
+            return False  # alive (signal permission irrelevant for liveness)
         return True
 
     async def _watch_stdio_children(self) -> None:
@@ -3240,6 +3239,7 @@ class MCPServerTask:
         # elsewhere, matching existing killpg-based cleanup's platform scope.
         # Applied AFTER the OSV preflight so the check inspects the real
         # package, not the watchdog wrapper.
+        real_command, real_args = command, list(args)
         command, args = _wrap_command_with_watchdog(command, args)
 
         server_params = StdioServerParameters(
@@ -3296,6 +3296,17 @@ class MCPServerTask:
                 # See agent/lsp/client.py for the complementary start_new_session fix.
                 new_pids = _filter_mcp_children(
                     _snapshot_child_pids() - pids_before
+                )
+                # Concurrent stdio connects share this gateway's child list,
+                # so the raw delta can contain another server's child that
+                # spawned inside our snapshot window. Adopting it makes this
+                # connection's liveness probe track a foreign process: when
+                # that server flaps, _stdio_children_dead() reports OUR
+                # transport dead and every call fast-fails against a socket
+                # that is perfectly healthy. Keep only children whose argv is
+                # the command we actually launched.
+                new_pids = _filter_children_by_command(
+                    new_pids, real_command, real_args, self.name
                 )
                 if new_pids:
                     # Capture pgid while the child is alive — once it exits we
@@ -5472,6 +5483,56 @@ def _filter_mcp_children(pids: set) -> set:
             continue
         filtered.add(pid)
     return filtered
+
+
+def _filter_children_by_command(
+    pids: set,
+    command: str,
+    args: list,
+    server_name: str = "",
+) -> set:
+    """Keep only PIDs whose argv matches the command we just spawned.
+
+    ``_snapshot_child_pids() - pids_before`` is a *time-window* delta over all
+    gateway children, so when two stdio servers connect concurrently (startup,
+    or two reconnects racing) the delta for server A can contain server B's
+    child. Adopting a foreign PID into ``_stdio_child_pids`` is not benign:
+    the fast-fail probe then declares A's transport dead whenever B's child
+    exits, so every A call fails instantly with "subprocess has exited" while
+    A's own process is alive and answering. Matching on argv makes the
+    attribution positive instead of temporal.
+
+    Fail-open: if argv is unreadable (psutil missing, AccessDenied, race), the
+    PID is kept — a missed filter is recoverable, a dropped real child leaks.
+    """
+    if not pids:
+        return pids
+    try:
+        import psutil
+    except ImportError:
+        return pids
+    # The child is spawned through the watchdog wrapper, so the real command
+    # appears after the `--` separator rather than at argv[0].
+    needles = [str(command)] + [str(a) for a in (args or [])]
+    matched: set = set()
+    for pid in pids:
+        try:
+            argv = psutil.Process(pid).cmdline()
+        except Exception:
+            matched.add(pid)  # unreadable → keep (fail-open)
+            continue
+        if not argv:
+            matched.add(pid)
+            continue
+        if all(any(n == arg for arg in argv) for n in needles):
+            matched.add(pid)
+        else:
+            logger.debug(
+                "MCP server '%s': dropping child pid %s from the spawn delta "
+                "(argv %r does not match %r) — it belongs to another server",
+                server_name, pid, argv[:6], needles,
+            )
+    return matched
 
 
 def _mcp_loop_exception_handler(loop, context):
