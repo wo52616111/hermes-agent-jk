@@ -204,6 +204,7 @@ class TestCliBrandingHelpers:
             "status-bar-warn",
             "status-bar-bad",
             "status-bar-critical",
+            "status-bar-session-title",
             "input-rule",
             "image-badge",
             "completion-menu",
@@ -260,6 +261,9 @@ class TestCliBrandingHelpers:
         )
         assert overrides["status-bar-critical"] == (
             f"bg:{skin.get_color('status_bar_bg')} {skin.get_color('status_bar_critical')} bold"
+        )
+        assert overrides["status-bar-session-title"] == (
+            f"bg:{skin.get_color('session_label')} {skin.get_color('status_bar_bg')} bold"
         )
         assert overrides["clarify-title"] == f"{skin.get_color('banner_title')} bold"
         assert overrides["sudo-prompt"] == f"{skin.get_color('ui_error')} bold"
