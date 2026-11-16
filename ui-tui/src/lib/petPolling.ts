@@ -3,8 +3,6 @@ import type { GatewayClient } from '../gatewayClient.js'
 import { asRpcResult } from './rpc.js'
 import { detectTerminalGraphics } from './terminalGraphics.js'
 
-const TERMINAL = detectTerminalGraphics()
-
 export interface PetMetaResult {
   enabled?: boolean
   scale?: number
@@ -68,7 +66,8 @@ export async function requestPetUpdate<TCells>(
     }
 
     const cells = asRpcResult(
-      await gateway.request('pet.cells', { graphics, state, terminal: TERMINAL })
+      // Re-detected per poll: the pane's passthrough answer can change under a running TUI.
+      await gateway.request('pet.cells', { graphics, state, terminal: detectTerminalGraphics() })
     ) as TCells | null
 
     return { cells, meta }

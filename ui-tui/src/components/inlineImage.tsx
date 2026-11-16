@@ -10,6 +10,7 @@ import { INLINE_IMAGE_MAX_COLS, INLINE_IMAGE_MAX_ROWS } from '../config/limits.j
 import { transcriptBodyWidth, transcriptGutterWidth } from '../lib/inputMetrics.js'
 import { asRpcResult } from '../lib/rpc.js'
 import { detectTerminalGraphics } from '../lib/terminalGraphics.js'
+import type { TerminalGraphics } from '../lib/terminalGraphics.js'
 import { tmuxWrap } from '../lib/tmuxPassthrough.js'
 import type { Theme } from '../theme.js'
 import type { Msg } from '../types.js'
@@ -19,7 +20,6 @@ import { HalfBlockImage, KittyImage } from './cellImage.js'
 // Only a TUI that owns a real terminal can take the kitty transmit; piped or
 // under the dashboard PTY the gateway answers with half-blocks.
 const IS_TTY = Boolean(process.stdout?.isTTY)
-const TERMINAL = detectTerminalGraphics()
 
 // Renders outlive virtual-scroll remounts. The key carries a revision (the
 // tool call id, or the user turn) so a second picture at an old path is a new request; `off`
@@ -43,7 +43,8 @@ const placed = new Map<string, string>()
 
 const sizeOf = (res: ImageRenderResult) => `${res.cols}x${res.rows}`
 
-const renderKey = (path: string, revision: string | undefined, cols: number) => `${path}\0${revision ?? ''}\0${cols}`
+const renderKey = (path: string, revision: string | undefined, cols: number, terminal: TerminalGraphics) =>
+  `${path}\0${revision ?? ''}\0${cols}\0${terminal}`
 
 /** A resolved render that paints correctly right now: for kitty, the terminal must hold its size. */
 const usableRender = (key: string): ImageRenderResult | null => {
@@ -74,9 +75,10 @@ const requestRender = (
   write: (data: string) => boolean,
   path: string,
   revision: string | undefined,
-  cols: number
+  cols: number,
+  terminal: TerminalGraphics
 ) => {
-  const key = renderKey(path, revision, cols)
+  const key = renderKey(path, revision, cols, terminal)
   const cached = renders.get(key)
 
   // In flight, or still paintable. A kitty entry another size displaced has
@@ -89,7 +91,7 @@ const requestRender = (
 
   const entry: RenderEntry = {
     pending: gw
-      .request('image.render', { cols, graphics: IS_TTY, path, rows: INLINE_IMAGE_MAX_ROWS, terminal: TERMINAL })
+      .request('image.render', { cols, graphics: IS_TTY, path, rows: INLINE_IMAGE_MAX_ROWS, terminal })
       .then(res => asRpcResult<ImageRenderResult>(res))
       .catch(() => null)
       .then(res => {
@@ -143,14 +145,17 @@ export const InlineImage = memo(function InlineImage({ cols, path, revision }: I
   const { gw } = useGateway()
   const { write } = useStdout()
   const budget = Math.max(1, Math.min(INLINE_IMAGE_MAX_COLS, cols))
-  const key = renderKey(path, revision, budget)
+  // Decided per render, not once at module load: `allow-passthrough` is window state that can be
+  // turned back on under a running TUI, and a latched answer kept this image on half-blocks.
+  const terminal = detectTerminalGraphics()
+  const key = renderKey(path, revision, budget, terminal)
   // Seeded from a resolved render so a virtual-scroll remount has its real height on the first frame.
   const [image, setImage] = useState<ImageRenderResult | null>(() => usableRender(key))
 
   useEffect(() => {
     let live = true
 
-    void requestRender(gw, write, path, revision, budget).then(res => {
+    void requestRender(gw, write, path, revision, budget, terminal).then(res => {
       if (live && res) {
         setImage(res)
       }
@@ -159,7 +164,7 @@ export const InlineImage = memo(function InlineImage({ cols, path, revision }: I
     return () => {
       live = false
     }
-  }, [budget, gw, path, revision, write])
+  }, [budget, gw, path, revision, terminal, write])
 
   if (image?.mode === 'kitty' && image.color && image.placeholder?.length) {
     return <KittyImage color={image.color} placeholder={image.placeholder} />

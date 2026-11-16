@@ -14,7 +14,10 @@ export const wrapForTmux = (seq: string): string => `${ESC}Ptmux;${seq.split(ESC
 export const tmuxWrap = (seq: string, env: NodeJS.ProcessEnv = process.env): string =>
   env.TMUX && seq ? wrapForTmux(seq) : seq
 
-let allowed: boolean | undefined
+/** How long a probed answer stands. The option is window state a dotfile sync or a `tmux set` can
+ * flip while this process runs, and a value latched for the process's life leaves a corrected pane
+ * on half-blocks until the TUI restarts. */
+const PROBE_TTL_MS = 10_000
 
 /**
  * `tmux show -A` answers `allow-passthrough on`, `allow-passthrough* on` (value inherited from the
@@ -22,21 +25,7 @@ let allowed: boolean | undefined
  */
 export const parsePassthroughOption = (out: string): boolean => out.trim().endsWith(' on')
 
-/**
- * Whether this pane's window lets a wrapped transmit through. Asked of tmux
- * itself (the option is window-scoped, so the pane decides) and cached. Anything
- * unanswerable answers `false`: a transmit that never arrives paints tofu, which
- * is worse than the half-block fallback.
- */
-export const tmuxPassesGraphics = (env: NodeJS.ProcessEnv = process.env): boolean => {
-  if (!env.TMUX) {
-    return false
-  }
-
-  if (allowed !== undefined) {
-    return allowed
-  }
-
+const probePane = (env: NodeJS.ProcessEnv): boolean => {
   try {
     // `-A` reports the inherited value too: without it, `show -w` prints nothing for a window that
     // has no local override, which would read as "off" for every default-configured tmux.
@@ -46,10 +35,37 @@ export const tmuxPassesGraphics = (env: NodeJS.ProcessEnv = process.env): boolea
       timeout: 2_000
     })
 
-    allowed = parsePassthroughOption(out)
+    return parsePassthroughOption(out)
   } catch {
-    allowed = false
+    return false
+  }
+}
+
+let answered: { target: string; value: boolean; at: number } | undefined
+
+/**
+ * Whether this pane's window lets a wrapped transmit through. Asked of tmux
+ * itself (the option is window-scoped, so the pane decides), re-asked after
+ * `PROBE_TTL_MS` because the answer can change under a running TUI. Anything
+ * unanswerable answers `false`: a transmit that never arrives paints tofu, which
+ * is worse than the half-block fallback.
+ */
+export const tmuxPassesGraphics = (
+  env: NodeJS.ProcessEnv = process.env,
+  now: number = Date.now(),
+  probe: (env: NodeJS.ProcessEnv) => boolean = probePane
+): boolean => {
+  if (!env.TMUX) {
+    return false
   }
 
-  return allowed
+  const target = `${env.TMUX}\0${env.TMUX_PANE ?? ''}`
+
+  if (answered?.target === target && now - answered.at < PROBE_TTL_MS) {
+    return answered.value
+  }
+
+  answered = { target, value: probe(env), at: now }
+
+  return answered.value
 }
