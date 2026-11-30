@@ -8,7 +8,8 @@ import {
   isMac,
   isMacActionFallback,
   isVoiceToggleKey,
-  parseVoiceRecordKey
+  parseVoiceRecordKey,
+  supportsCopyOnSelect
 } from '../lib/platform.js'
 
 // These cover the non-macOS (host-native on the Linux CI lane) arms. The
@@ -294,5 +295,16 @@ describeHost('isMacActionFallback', () => {
   it('is a no-op on non-macOS (Linux routes Ctrl+K/W through isActionMod directly)', () => {
     expect(isMacActionFallback({ ctrl: true, meta: false, super: false }, 'k', 'k')).toBe(false)
     expect(isMacActionFallback({ ctrl: true, meta: false, super: false }, 'w', 'w')).toBe(false)
+  })
+})
+
+describe('supportsCopyOnSelect', () => {
+  it('auto-copies a finished drag on macOS and Linux', () => {
+    expect(supportsCopyOnSelect('darwin')).toBe(true)
+    expect(supportsCopyOnSelect('linux')).toBe(true)
+  })
+
+  it('leaves other platforms on explicit copy', () => {
+    expect(supportsCopyOnSelect('win32')).toBe(false)
   })
 })
