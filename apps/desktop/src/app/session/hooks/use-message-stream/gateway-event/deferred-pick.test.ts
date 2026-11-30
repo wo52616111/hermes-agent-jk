@@ -53,6 +53,22 @@ describe('handleDeferredPickEvent', () => {
     expect([$currentModel.get(), $currentProvider.get()]).toEqual(['frozen', 'openrouter'])
   })
 
+  it("names the resolver's own sentence under the refused pick's reason code", () => {
+    setCurrentModelTransient('picked')
+    setCurrentProviderTransient('custom')
+
+    const { ctx } = context({ detail: 'DeepSeek is not connected. Set DEEPSEEK_API_KEY.', model: 'frozen',
+      operation: 'model', provider: 'openrouter', reason: 'model_resolution_failed', session_id: 's',
+      status: 'refused', target_model: 'picked' })
+
+    expect(handleDeferredPickEvent(ctx)).toBe(true)
+    // The toast carries the code and the why: the queued pick's owner has something to act on.
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'model_resolution_failed\nDeepSeek is not connected. Set DEEPSEEK_API_KEY.' }),
+      'Model switch failed'
+    )
+  })
+
   it('asks for a guarded next-turn pick instead of dropping it', () => {
     const { ctx } = context({ confirm: 'token', confirm_message: 'Costly', operation: 'model',
       payload: { model: 'guarded', provider: 'custom' }, session_id: 's', status: 'confirmation_required', target_model: 'guarded' })
