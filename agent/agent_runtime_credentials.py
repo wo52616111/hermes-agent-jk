@@ -24,7 +24,7 @@ def _revert_credential_rotation(agent) -> None:
         return
     if entry is None:
         return  # still cooling down; check again next turn
-    if getattr(pool, "is_quota_aware", lambda: False)():
+    if getattr(pool, "quota_policy_usable", lambda: False)():
         # D22/D43: never proactively revert onto a non-covered entry while the session's
         # current account is still covered (covered-first). The quota order decides whether
         # ``revert_id`` is the right landing spot; if not, stop trying.

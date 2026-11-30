@@ -1230,3 +1230,38 @@ def test_D46b_the_internal_repair_announces_a_metered_lease(qdir, quota_aware, c
     assert lease_id == "c"                      # the only endpoint match, so the repair hands it out
     assert any("from its metered bucket" in r.message
                for r in caplog.records if r.levelno >= logging.WARNING)
+
+
+def test_a_rejected_policy_keeps_a_live_session_put(qdir, quota_aware, monkeypatch, caplog):
+    """D4/D40: a rejected policy orders as fill_first - which is TODAY's behaviour, and today's
+    behaviour has no quota knowledge, so the turn boundary may not move a live session on
+    priority alone (it would cost a full-price re-read for no signal)."""
+    import agent.credential_pool as cp
+    from agent.agent_runtime_helpers import quota_aware_turn_boundary
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    _facts("sha256:aaa", [_win(percent=5.0)])
+    _facts("sha256:bbb", [_win(percent=5.0)])
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    agent = _Agent(pool, "a")
+    quota_aware_turn_boundary(agent)
+    assert agent.swaps == []
+
+
+def test_a_rejected_policy_does_not_veto_the_revert(qdir, quota_aware, monkeypatch):
+    """The revert guard is a QUOTA veto (D22). With no usable policy there is no veto to apply,
+    so the session reverts exactly as a fill_first pool does."""
+    import agent.credential_pool as cp
+    from agent.agent_runtime_credentials import _revert_credential_rotation
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    _facts("sha256:aaa", [_win(percent=5.0)])
+    _facts("sha256:bbb", [_win(percent=5.0)])
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    agent = _Agent(pool, "b", revert_id="a")
+    _revert_credential_rotation(agent)
+    assert agent._credential_pool_entry_id == "a"

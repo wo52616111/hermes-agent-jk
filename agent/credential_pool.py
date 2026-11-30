@@ -1198,6 +1198,18 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         """True when this pool selects by per-account quota."""
         return getattr(self, "_strategy", None) == STRATEGY_QUOTA_AWARE
 
+    def quota_policy_usable(self) -> bool:
+        """True when the quota ordering is actually in force (D15/D40).
+
+        A provider without per-account usage, or a rejected ``credential_pool_policy`` block,
+        degrades the strategy to ``fill_first``: there is no quota signal to enforce, so the
+        checkpoints that exist only to enforce one (the revert veto, D22) must stand down
+        instead of acting on a priority order they were never given.
+        """
+        if not self.is_quota_aware():
+            return False
+        return self._quota_policy()[1]
+
     def _quota_policy(self) -> Tuple[Any, bool]:
         """``(policy, usable)`` over ALL entries (a cooled metered account must still resolve)."""
         return resolve_selection_policy(self.provider, list(self._entries))
@@ -1242,6 +1254,13 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             return None
         policy, usable = self._quota_policy()
         if not usable:
+            # D40: a rejected policy orders as ``fill_first`` - which is today's behaviour, and
+            # today's behaviour never moves a live session on priority alone. Keeping the current
+            # account costs nothing; moving it costs a full-price re-read for no signal (D4).
+            if mode == qsel.MODE_TURN_BOUNDARY and current_id is not None:
+                current = next((e for e in available if e.id == current_id), None)
+                if current is not None:
+                    return current
             return _order_fill_first(available)[0]
         now = now or datetime.now(timezone.utc)
         states = self._quota_states(available, now=now)
