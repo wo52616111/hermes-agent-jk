@@ -460,7 +460,7 @@ def test_D44_repair_with_no_endpoint_match_falls_to_D17_and_logs(qdir, quota_awa
 
 def test_revert_does_not_land_on_a_non_covered_entry(qdir, quota_aware):
     """D22/D43: the revert may not pull a covered live session back onto a non-covered entry."""
-    from agent.agent_runtime_helpers import _revert_credential_rotation
+    from agent.agent_runtime_credentials import _revert_credential_rotation
     _facts("sha256:aaa", [_win(percent=10.0)])   # current A covered
     _facts("sha256:bbb", [_win(percent=100.0)])  # revert target B overflow
     pool = _pool([_entry("a", fingerprint="sha256:aaa"), _entry("b", fingerprint="sha256:bbb")])
@@ -471,7 +471,7 @@ def test_revert_does_not_land_on_a_non_covered_entry(qdir, quota_aware):
 
 
 def test_revert_lands_on_a_covered_target(qdir, quota_aware):
-    from agent.agent_runtime_helpers import _revert_credential_rotation
+    from agent.agent_runtime_credentials import _revert_credential_rotation
     _facts("sha256:aaa", [_win(percent=100.0)])  # current A overflow
     _facts("sha256:bbb", [_win(percent=5.0)])    # revert target B covered
     pool = _pool([_entry("a", fingerprint="sha256:aaa"), _entry("b", fingerprint="sha256:bbb")])
@@ -1040,7 +1040,7 @@ def test_quota_choose_endpoint_filter_restricts_the_candidate_set(qdir, quota_aw
 def test_revert_guard_filters_candidates_by_the_session_endpoint(qdir, quota_aware):
     """D22: the revert guard's quota check filters candidates by the session's endpoint, so a
     covered entry on ANOTHER endpoint cannot cancel a valid revert onto the endpoint's account."""
-    from agent.agent_runtime_helpers import _revert_credential_rotation
+    from agent.agent_runtime_credentials import _revert_credential_rotation
     other = "https://elsewhere.example/v1"
     _facts("sha256:aaa", [_win(percent=5.0)])            # R: the revert target, covered, same endpoint
     _facts("sha256:bbb", [_win(percent=100.0)])          # C: current binding, overflow, same endpoint

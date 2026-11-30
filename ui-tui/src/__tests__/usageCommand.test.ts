@@ -5,7 +5,7 @@ import { sessionCommands } from '../app/slash/commands/session.js'
 import { getUiState, patchUiState } from '../app/uiStore.js'
 import { applyLocale, resetLocale, t } from '../i18n/runtime.js'
 
-const USAGE_CTA = 'Run /subscription to change plan · /topup to add to your balance'
+const USAGE_CTA = 'Run /billing upgrade to change plan · /billing topup to add to your balance'
 
 const usageCommand = sessionCommands.find(cmd => cmd.name === 'usage')!
 

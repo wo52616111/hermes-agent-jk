@@ -7,7 +7,7 @@ the whole ``session.create`` with ``invalid_params``.
 import pytest
 
 from gateway.session_policy import _resolve_toolsets
-from hermes_state_runtime import RuntimeStoreError
+from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
 
 OFFLINE = "offline-oauth-server"
 

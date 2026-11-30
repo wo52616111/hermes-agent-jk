@@ -347,6 +347,10 @@ def _patch_update_flow(monkeypatch, repo, run_real_git=True):
     repo (the whole point of these regressions).
     """
     monkeypatch.setattr(hermes_main, "PROJECT_ROOT", repo)
+    # cmd_update() first retargets to the install that owns the running interpreter; here the
+    # interpreter is this checkout's own .venv while PROJECT_ROOT is the fixture clone, which would
+    # re-exec a bare `hermes <pytest argv>`. Each of these tests exercises the guard, not that hop.
+    monkeypatch.setattr("hermes_cli.update_owning_install.retarget_to_owning_install", lambda *_a, **_k: None)
     monkeypatch.setattr(hermes_main, "_resolve_update_branch", lambda args: "main")
     monkeypatch.setattr(hermes_main, "_is_windows", lambda: False)
     monkeypatch.setattr(main_install_repair, "_is_windows", lambda: False)
