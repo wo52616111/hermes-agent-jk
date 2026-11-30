@@ -54,6 +54,7 @@ async def _commit(authority, ref, entry, operation):
     """Commit the deferred *entry* as an *operation* mutation. Returns None while a worker still holds
     the transcript (the pick waits for the next boundary), else the mutation's result."""
     import asyncio
+    from gateway.session_controls import _refusal_data
     from gateway.session_mutations import write_mutation
     from gateway.session_persistence import authority_persistence
     from persistence.core.errors import MUTATION_GUARD_REFUSALS
@@ -72,13 +73,16 @@ async def _commit(authority, ref, entry, operation):
     except AuthorityRefusal as exc:
         if exc.reason == 'session_busy':
             return None
-        return {'session_id': ref.session_id, 'operation': operation, 'status': 'refused', 'reason': exc.reason}
-    except Exception:
+        # The `error.data` a direct session.mutate refusal sends: the reason code plus the detail
+        # that says why (gateway/session_controls.py::_refusal_data). A viewer that showed
+        # "applies from your next message" can only name the real cause through this.
+        return {'session_id': ref.session_id, 'operation': operation, 'status': 'refused', **_refusal_data(exc)}
+    except Exception as exc:
         # Resolving the pick failed (provider auth, catalog, resolver crash). This runs before the
         # claim, so letting it escape would kill or wedge the drain on the same pick forever.
         logger.exception('Deferred %s pick on %s failed to resolve', operation, ref.session_id)
         return {'session_id': ref.session_id, 'operation': operation, 'status': 'refused',
-                'reason': operation + '_resolution_failed'}
+                'reason': operation + '_resolution_failed', 'detail': f'{type(exc).__name__}: {exc}'}
 
 
 async def _commit_level(authority, ref, raw, pick):
