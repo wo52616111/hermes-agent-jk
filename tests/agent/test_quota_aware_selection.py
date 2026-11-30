@@ -1204,3 +1204,29 @@ def test_reclaim_readmits_a_benched_covered_account(qdir, quota_aware):
     pool = _pool([_bench(_entry("b", fingerprint="sha256:bbb")),
                   _entry("a", fingerprint="sha256:aaa")])
     assert pool.reclaim("b") is not None
+
+# ============================================================================
+# 10. A repair lease is a selection (D46b), and a rejected policy keeps the
+#     stickiness TODAY's behaviour has (D4/D40).
+# ============================================================================
+
+
+def test_D46b_the_internal_repair_announces_a_metered_lease(qdir, quota_aware, caplog):
+    """The repair leases its ordered pick BY ID, and an internal explicit id took the eligibility
+    branch that skipped the D46(b) warning: a child could be bound to the metered bucket with no
+    log line at all - the silent billing this policy exists to prevent."""
+    from tools.delegate_tool_child_run import _lease_child_credential
+    _facts("sha256:ccc", [_win(percent=100.0, status="rate-limited")])   # metered, spent
+    _facts("sha256:aaa", [_win(percent=5.0)])                            # covered, another host
+    metered = _entry("c", priority=1, fingerprint="sha256:ccc")
+    covered_elsewhere = _entry("a", fingerprint="sha256:aaa",
+                               base_url="https://elsewhere.example/v1")
+    pool = _pool([covered_elsewhere, metered])
+    child = SimpleNamespace(provider=PROVIDER, base_url=SHARED_URL, _credential_pool=pool)
+    bound = []
+    child._swap_credential = lambda e: bound.append(e.id) or True
+    with caplog.at_level(logging.WARNING):
+        _pool_out, lease_id = _lease_child_credential(child)
+    assert lease_id == "c"                      # the only endpoint match, so the repair hands it out
+    assert any("from its metered bucket" in r.message
+               for r in caplog.records if r.levelno >= logging.WARNING)

@@ -2714,8 +2714,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
                 available = self._readmit_benched_covered(available)
                 if any(e.id == credential_id for e in available):
+                    leased = next(e for e in available if e.id == credential_id)
                     self._active_leases[credential_id] = self._active_leases.get(credential_id, 0) + 1
                     self._current_id = credential_id
+                    # D46(b): an internal caller's explicit id IS a selection. Without this the
+                    # delegate endpoint repair can bind a child to the metered bucket unlogged.
+                    self._warn_if_overflow(leased, self._quota_states(available))
                     return credential_id, pending_refresh
                 logger.info(
                     "credential pool: internal lease of %s refused — not eligible; ordering instead",
