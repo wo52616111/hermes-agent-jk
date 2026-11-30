@@ -11,6 +11,17 @@
 
 export const isMac = process.platform === 'darwin'
 
+/**
+ * Whether a finished mouse drag copies the selection by itself (iTerm-style
+ * copy-on-select). macOS needs it because Terminal.app never forwards Cmd+C to
+ * a mouse-tracking TUI. Linux needs it for the same reason in practice: inside
+ * tmux (usually over ssh) the drag is swallowed by the TUI, so without an
+ * automatic copy the text never reaches the tmux buffer or the client's
+ * clipboard and only right-click copies it.
+ */
+export const supportsCopyOnSelect = (platform: NodeJS.Platform = process.platform): boolean =>
+  platform === 'darwin' || platform === 'linux'
+
 /** True when the platform action-modifier is pressed (Cmd on macOS, Ctrl elsewhere). */
 export const isActionMod = (key: { ctrl: boolean; meta: boolean; super?: boolean }): boolean =>
   isMac ? key.meta || key.super === true : key.ctrl
