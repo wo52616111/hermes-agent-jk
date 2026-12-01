@@ -1300,3 +1300,28 @@ def test_a_fill_first_pool_reverts_without_a_quota_veto(qdir, monkeypatch):
     assert agent.swaps == ["a"]
     assert agent._credential_pool_revert_id is None
     assert pool.quota_policy_usable() is False
+
+
+def test_a_degraded_pool_still_leaves_an_account_it_cannot_use(qdir, quota_aware, monkeypatch):
+    """D40: a rejected policy orders as fill_first, and the ONE move that still has a signal is
+    "the bound account can no longer serve this session".
+
+    Here the current entry does not serve the session's endpoint, so it is not in the candidate
+    set at all: a degraded pool that only returns the fill_first head hands back None, the turn
+    boundary returns, and the session keeps sending requests to an account it cannot use.
+    """
+    import agent.credential_pool as cp
+    from agent.agent_runtime_helpers import quota_aware_turn_boundary
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    other = "https://elsewhere.example/v1"
+    _facts("sha256:aaa", [_win(percent=5.0)])     # current, covered, but another endpoint
+    _facts("sha256:bbb", [_win(percent=5.0)])     # the only entry that serves this session
+    pool = _pool([_entry("a", priority=0, fingerprint="sha256:aaa", base_url=other),
+                  _entry("b", priority=1, fingerprint="sha256:bbb")])
+    agent = _Agent(pool, "a")
+    quota_aware_turn_boundary(agent)
+    assert agent.swaps == ["b"]
+    chosen = pool.quota_choose(current_id="a", mode="turn_boundary", endpoint=SHARED_URL)
+    assert chosen is not None and chosen.id == "b"
