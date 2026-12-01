@@ -23,7 +23,7 @@ import { billingDialogCopy, usageLimitDialog } from '../lib/billingDialog.js'
 import { type ImageAttachment, stageImagePath } from '../lib/imageAttachments.js'
 import { isTodoDone } from '../lib/liveProgress.js'
 import { openExternalUrl } from '../lib/openExternalUrl.js'
-import { rpcErrorMessage } from '../lib/rpc.js'
+import { refusalDetail, rpcErrorMessage } from '../lib/rpc.js'
 import { topLevelSubagents } from '../lib/subagentTree.js'
 import { isPaintableHex, setTerminalBackground, setTerminalForeground } from '../lib/terminalModes.js'
 import { formatAbandonedClarify, formatToolCall } from '../lib/text.js'
@@ -598,12 +598,22 @@ function applyDeferredPickOutcome(
 
   if (update.status === 'refused') {
     const info = getUiState().info
+    const reason = String(update.reason ?? 'refused')
 
     if (info && typeof update.model === 'string' && update.model) {
       patchUiState({ info: { ...info, model: update.model, ...(typeof update.provider === 'string' ? { provider: update.provider } : {}) } })
     }
 
-    sys(t('slashCmd.session.model.deferredRefused', String(update.target_model ?? ''), String(update.reason ?? 'refused')))
+    sys(t('slashCmd.session.model.deferredRefused', String(update.target_model ?? ''), reason))
+
+    // The owner resolved the pick and knows why it did not apply (`data.detail` on a direct refusal,
+    // the event's own `detail` here: gateway/session_deferred_pick.py). Say it under the code, as
+    // every `error:` line does, instead of leaving the user with a reason they cannot act on.
+    const why = refusalDetail(reason, update.detail)
+
+    if (why) {
+      sys(why)
+    }
 
     return
   }
@@ -622,7 +632,9 @@ function applyDeferredPickOutcome(
             sys(t('slashCmd.session.model.confirmStale'))
           }
         },
-        (error: unknown) => sys(`error: ${error instanceof Error ? error.message : String(error)}`)
+        // The resend is the same refusal channel as the first try: `rpcErrorMessage` prints the
+        // reason code AND its detail, where `error.message` alone drops the why.
+        (error: unknown) => sys(`error: ${rpcErrorMessage(error)}`)
       )
     )
   }

@@ -3,6 +3,7 @@ import { atom } from 'nanostores'
 import { translateNow } from '@/i18n'
 import { isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
+import { refusalTextWithDetail } from '@/lib/refusal-text'
 import { isTimeoutError } from '@/lib/with-timeout'
 import { type ErrorToastCategory, recordFriction } from '@/store/desktop-metrics'
 import { requestBackendRestart, requestRoute } from '@/store/recovery-requests'
@@ -310,6 +311,15 @@ export function readableError(
       },
       category: 'other'
     }
+  }
+
+  // A model switch refused with a bare code (`model_resolution_failed`) and a detail that names the
+  // check that fired: the toast leads with the code and carries the sentence, so a failed pick —
+  // first try or the confirmed resend — reads as a reason, not as vocabulary.
+  const refusal = refusalTextWithDetail(error)
+
+  if (refusal) {
+    return { message: refusal, category: 'other' }
   }
 
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback

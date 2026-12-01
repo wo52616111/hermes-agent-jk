@@ -30,6 +30,22 @@ describe('a model pick made during a turn that did not apply at the boundary', (
     expect(sys).toHaveBeenCalledWith(expect.stringContaining('model_resolution_failed'))
     expect(sys.mock.calls[0][0]).toContain('picked')
     expect(getUiState().info?.model).toBe('frozen')
+    // A refusal that named no detail is the whole story: one line, exactly as before.
+    expect(sys).toHaveBeenCalledTimes(1)
+  })
+
+  it("prints the resolver's own sentence under the reason code", () => {
+    patchUiState({ info: { model: 'picked' } as any, sid: 'sess-1' })
+    const sys = vi.fn()
+
+    createGatewayEventHandler(ctx(sys))({ payload: { detail: 'DeepSeek is not connected. Set DEEPSEEK_API_KEY.',
+      model: 'frozen', operation: 'model', reason: 'model_resolution_failed', session_id: 'sess-1',
+      status: 'refused', target_model: 'picked' }, session_id: 'sess-1', type: 'session.updated' } as any)
+
+    expect(sys.mock.calls.map(([line]) => line)).toEqual([
+      expect.stringContaining('model_resolution_failed'),
+      'DeepSeek is not connected. Set DEEPSEEK_API_KEY.'
+    ])
   })
 
   it('asks before applying a guarded pick, and the answer re-sends with the owner token', async () => {
@@ -66,5 +82,28 @@ describe('a model pick made during a turn that did not apply at the boundary', (
     await vi.waitFor(() => expect(sys).toHaveBeenCalled())
     expect(sys.mock.calls[0][0]).toContain('run /model again')
     expect(getUiState().info?.model).toBe('frozen')
+  })
+
+  it('a confirmed resend that is refused again prints the reason AND its detail', async () => {
+    patchUiState({ info: { model: 'frozen' } as any, sid: 'sess-1' })
+    const sys = vi.fn()
+    const context = ctx(sys)
+    context.gateway.gw.request = vi.fn(async (method: string) => {
+      if (method === 'session.resume') {
+        return { execution_generation: 2, revision: 4 }
+      }
+
+      throw Object.assign(new Error('model_resolution_failed'), {
+        data: { detail: 'DeepSeek is not connected. Set DEEPSEEK_API_KEY.', reason: 'model_resolution_failed' }
+      })
+    })
+
+    createGatewayEventHandler(context)({ payload: { confirm: 'owner-token', operation: 'model', payload: { model: 'guarded' },
+      session_id: 'sess-1', status: 'confirmation_required', target_model: 'guarded' }, session_id: 'sess-1', type: 'session.updated' } as any)
+
+    getOverlayState().confirm?.onConfirm()
+    await vi.waitFor(() => expect(sys).toHaveBeenCalled())
+    expect(sys.mock.calls[0][0]).toContain('model_resolution_failed')
+    expect(sys.mock.calls[0][0]).toContain('DeepSeek is not connected')
   })
 })

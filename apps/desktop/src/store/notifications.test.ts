@@ -221,10 +221,38 @@ test('a launch-credentials refusal says the key changed and offers a new chat', 
   expect(toast?.message).not.toContain('launch_credentials_unavailable')
   expect(toast?.action?.label).toBe(en.assistant.thread.errorStartNewSession)
 
-  // A deferred pick's refusal event carries only the bare code.
+  // A deferred pick's refusal event that names no detail is still the bare code.
   clearNotifications()
   notifyError(new Error('launch_credentials_unavailable'), en.desktop.modelSwitchFailed)
   expect(lastMessage()).toBe(en.assistant.thread.errorCodes.launch_credentials_unavailable.body)
+})
+
+// Card 1103-573: `switch_model` refuses a pick with the bare `model_resolution_failed` code and puts
+// the sentence that says why in `data.detail` (gateway/session_controls.py::_refusal_data). Desktop
+// showed only the code — on the pick, and again on the confirmed resend.
+test('a model-switch refusal toasts the sentence the gateway put under the code', () => {
+  const detail = 'DeepSeek is not connected. Set DEEPSEEK_API_KEY.'
+
+  notifyError(
+    new JsonRpcGatewayError('model_resolution_failed', {
+      code: 4001,
+      data: { detail, reason: 'model_resolution_failed' }
+    }),
+    en.desktop.modelSwitchFailed
+  )
+
+  expect(lastMessage()).toBe(`model_resolution_failed\n${detail}`)
+
+  // No detail: the code alone is the toast, exactly as before.
+  clearNotifications()
+  notifyError(
+    new JsonRpcGatewayError('model_resolution_failed', {
+      code: 4001,
+      data: { reason: 'model_resolution_failed' }
+    }),
+    en.desktop.modelSwitchFailed
+  )
+  expect(lastMessage()).toBe('model_resolution_failed')
 })
 
 // A route that raises with a dict detail ({message, kind}: Saved connections Test and Connect on an SSH

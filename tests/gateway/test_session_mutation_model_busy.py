@@ -322,6 +322,48 @@ async def test_a_refused_deferred_pick_names_the_reason_and_the_committed_model(
         await async_wait_until(lambda: refused(), timeout=10, what='the refusal was announced')
         assert refused()[0].items() >= {'operation': 'model', 'reason': 'model_resolution_failed',
                                      'target_model': 'gone', 'model': 'frozen'}.items()
+        # A resolver that named no reason keeps the bare-code payload every client already handles.
+        assert 'detail' not in refused()[0]
+    finally:
+        release.set()
+        await owner.close()
+        store.close_all_db_handles()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_deferred_pick_carries_the_resolver_detail_to_its_event(tmp_path, monkeypatch):
+    """switch_model's own sentence reaches the viewers, not just the reason code (card 1103-573)."""
+    from gateway.session_contract import Submission
+    from hermes_cli import model_switch
+    started, release = threading.Event(), asyncio.Event()
+    events = []
+    detail = 'DeepSeek is not connected. Set DEEPSEEK_API_KEY.'
+
+    async def handle(event):
+        if event.text == 'RUNNING':
+            started.set()
+            await release.wait()
+        return 'ok'
+    store, db, authority, owner, ref = _owner(tmp_path, monkeypatch, handle)
+    switch = model_switch.switch_model
+    monkeypatch.setattr(model_switch, 'switch_model', lambda **k: model_switch.ModelSwitchResult(
+        success=False, new_model='', target_provider='', error_message=detail)
+        if k['raw_input'] == 'gone' else switch(**k))
+    stream = authority.sessions[ref.session_id].event_stream
+    publish = stream.publish
+    monkeypatch.setattr(stream, 'publish', lambda sid, payload, **k: (
+        events.append((k.get('event_type'), payload)), publish(sid, payload, **k))[1])
+    try:
+        await authority.submit(owner.actor, Submission('running', ref, {'text': 'RUNNING'}, 'queue'))
+        await async_wait_until(started.is_set, timeout=10, what='the first turn is running')
+        assert (await _mutate(owner, db, ref, 'pick', 'gone'))['result']['status'] == 'deferred'
+        release.set()
+
+        def refused():
+            return [p for t, p in events if t == 'session.updated' and p.get('status') == 'refused']
+        await async_wait_until(lambda: refused(), timeout=10, what='the refusal was announced')
+        assert refused()[0].items() >= {'operation': 'model', 'reason': 'model_resolution_failed',
+                                        'target_model': 'gone', 'model': 'frozen', 'detail': detail}.items()
     finally:
         release.set()
         await owner.close()

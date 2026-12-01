@@ -1,6 +1,7 @@
 import { translateNow } from '@/i18n'
 import { surfaceModelSwitchConfirm } from '@/lib/guarded-model-switch'
 import { modelOptionsQueryKey } from '@/lib/model-options'
+import { refusalDisplayText } from '@/lib/refusal-text'
 import { releaseQueuedLaunchPick } from '@/store/composer-queued-pick'
 import { activeGatewayConnectionId, requestGatewayForAgent } from '@/store/gateway'
 import { notifyError } from '@/store/notifications'
@@ -76,7 +77,12 @@ export function handleDeferredPickEvent(ctx: GatewayEventContext): boolean {
     }
 
     invalidate()
-    notifyError(new Error(String(update.reason ?? 'refused')), translateNow('desktop.modelSwitchFailed'))
+    // The human why rides the refusal's `detail` (gateway/session_controls.py::_refusal_data); a
+    // toast naming only the code leaves the queued pick's owner with nothing to act on.
+    notifyError(
+      new Error(refusalDisplayText(String(update.reason ?? 'refused'), update.detail)),
+      translateNow('desktop.modelSwitchFailed')
+    )
 
     return true
   }
