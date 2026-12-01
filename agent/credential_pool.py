@@ -1198,6 +1198,18 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         """True when this pool selects by per-account quota."""
         return getattr(self, "_strategy", None) == STRATEGY_QUOTA_AWARE
 
+    def quota_policy_usable(self) -> bool:
+        """True when the quota ordering is actually in force (D15/D40).
+
+        A provider without per-account usage, or a rejected ``credential_pool_policy`` block,
+        degrades the strategy to ``fill_first``: there is no quota signal to enforce, so the
+        checkpoints that exist only to enforce one (the revert veto, D22) must stand down
+        instead of acting on a priority order they were never given.
+        """
+        if not self.is_quota_aware():
+            return False
+        return self._quota_policy()[1]
+
     def _quota_policy(self) -> Tuple[Any, bool]:
         """``(policy, usable)`` over ALL entries (a cooled metered account must still resolve)."""
         return resolve_selection_policy(self.provider, list(self._entries))
@@ -1242,6 +1254,14 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             return None
         policy, usable = self._quota_policy()
         if not usable:
+            # D40: a rejected policy orders as ``fill_first``, which has no turn-boundary
+            # checkpoint (D22 adds one only where a quota order is in force), so this pool must
+            # not move a live session on priority alone. Keeping the current account costs
+            # nothing; moving it costs a full-price re-read for no signal (D4).
+            if mode == qsel.MODE_TURN_BOUNDARY and current_id is not None:
+                current = next((e for e in available if e.id == current_id), None)
+                if current is not None:
+                    return current
             return _order_fill_first(available)[0]
         now = now or datetime.now(timezone.utc)
         states = self._quota_states(available, now=now)
@@ -2714,8 +2734,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
                 available = self._readmit_benched_covered(available)
                 if any(e.id == credential_id for e in available):
+                    leased = next(e for e in available if e.id == credential_id)
                     self._active_leases[credential_id] = self._active_leases.get(credential_id, 0) + 1
                     self._current_id = credential_id
+                    # D46(b): an internal caller's explicit id IS a selection. Without this the
+                    # delegate endpoint repair can bind a child to the metered bucket unlogged.
+                    self._warn_if_overflow(leased, self._quota_states(available))
                     return credential_id, pending_refresh
                 logger.info(
                     "credential pool: internal lease of %s refused — not eligible; ordering instead",

@@ -98,7 +98,11 @@ def _entry(entry_id, *, label=None, key=None, fingerprint=None, priority=0, base
     return e
 
 
-def _pool(entries, *, strategy="quota_aware"):
+def _pool(entries):
+    """Build the pool over *entries*. The strategy is NOT a parameter here: ``CredentialPool``
+    resolves it from ``get_pool_strategy`` at construction, so a fill_first scenario monkeypatches
+    that function (as a ``quota_aware`` test overrides it the other way). A ``strategy=`` kwarg the
+    pool ignored made such a test pass while exercising ``quota_aware``."""
     return CredentialPool(PROVIDER, list(entries))
 
 
@@ -1204,3 +1208,120 @@ def test_reclaim_readmits_a_benched_covered_account(qdir, quota_aware):
     pool = _pool([_bench(_entry("b", fingerprint="sha256:bbb")),
                   _entry("a", fingerprint="sha256:aaa")])
     assert pool.reclaim("b") is not None
+
+# ============================================================================
+# 10. A repair lease is a selection (D46b), and a rejected policy inherits
+#     fill_first's rule that priority alone never moves a live session (D4/D40).
+# ============================================================================
+
+
+def test_D46b_the_internal_repair_announces_a_metered_lease(qdir, quota_aware, caplog):
+    """The repair leases its ordered pick BY ID, and an internal explicit id is a selection like
+    any other: unannounced, a child is bound to the metered bucket with no log line at all - the
+    silent billing this policy exists to prevent."""
+    from tools.delegate_tool_child_run import _lease_child_credential
+    _facts("sha256:ccc", [_win(percent=100.0, status="rate-limited")])   # metered, spent
+    _facts("sha256:aaa", [_win(percent=5.0)])                            # covered, another host
+    metered = _entry("c", priority=1, fingerprint="sha256:ccc")
+    covered_elsewhere = _entry("a", fingerprint="sha256:aaa",
+                               base_url="https://elsewhere.example/v1")
+    pool = _pool([covered_elsewhere, metered])
+    child = SimpleNamespace(provider=PROVIDER, base_url=SHARED_URL, _credential_pool=pool)
+    bound = []
+    child._swap_credential = lambda e: bound.append(e.id) or True
+    with caplog.at_level(logging.WARNING):
+        _pool_out, lease_id = _lease_child_credential(child)
+    assert lease_id == "c"                      # the only endpoint match, so the repair hands it out
+    assert any("from its metered bucket" in r.message
+               for r in caplog.records if r.levelno >= logging.WARNING)
+
+
+def test_a_rejected_policy_keeps_a_live_session_put(qdir, quota_aware, monkeypatch, caplog):
+    """D4/D40: a rejected policy orders as fill_first, which has no quota knowledge, so the turn
+    boundary may not move a live session on priority alone (it would cost a full-price re-read
+    for no signal)."""
+    import agent.credential_pool as cp
+    from agent.agent_runtime_helpers import quota_aware_turn_boundary
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    _facts("sha256:aaa", [_win(percent=5.0)])
+    _facts("sha256:bbb", [_win(percent=5.0)])
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    agent = _Agent(pool, "a")
+    quota_aware_turn_boundary(agent)
+    assert agent.swaps == []
+
+
+def test_a_rejected_policy_does_not_veto_the_revert(qdir, quota_aware, monkeypatch):
+    """The revert guard is a QUOTA veto (D22). With no usable policy there is no veto to apply,
+    so the session reverts exactly as a fill_first pool does."""
+    import agent.credential_pool as cp
+    from agent.agent_runtime_credentials import _revert_credential_rotation
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    _facts("sha256:aaa", [_win(percent=5.0)])
+    _facts("sha256:bbb", [_win(percent=5.0)])
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    agent = _Agent(pool, "b", revert_id="a")
+    _revert_credential_rotation(agent)
+    assert agent._credential_pool_entry_id == "a"
+
+# ============================================================================
+# 11. The two guards that keep the quota checkpoints out of pools with no
+#     quota order: a fill_first pool still reverts, and a degraded pool still
+#     leaves an account it cannot use (D15/D40).
+# ============================================================================
+
+
+def test_a_fill_first_pool_reverts_without_a_quota_veto(qdir, monkeypatch):
+    """A fill_first pool has no quota order, so the revert takes the plain path even though the
+    PROVIDER exposes per-account usage: ``is_quota_aware()`` is what keeps the quota branch out.
+
+    Without that guard ``quota_policy_usable()`` answers for a policy ``quota_choose()`` then
+    refuses (a fill_first pool returns None), so the revert id is dropped and the session keeps
+    billing the fallback for the rest of its life (#114501).
+    """
+    import agent.credential_pool as cp
+    from agent.agent_runtime_credentials import _revert_credential_rotation
+    monkeypatch.setattr(cp, "get_pool_strategy", lambda provider: "fill_first")
+    monkeypatch.setattr(qs, "_is_quota_aware", lambda provider: False)
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    # Preconditions that make the guard the ONLY thing standing between this pool and the quota
+    # branch: the provider does expose per-account usage, the pool just does not select by it.
+    assert pool.is_quota_aware() is False
+    assert cp._provider_supports_per_account(PROVIDER) is True
+    agent = _Agent(pool, "b", revert_id="a")
+    _revert_credential_rotation(agent)
+    assert agent.swaps == ["a"]
+    assert agent._credential_pool_revert_id is None
+    assert pool.quota_policy_usable() is False
+
+
+def test_a_degraded_pool_still_leaves_an_account_it_cannot_use(qdir, quota_aware, monkeypatch):
+    """D40: a rejected policy orders as fill_first, and the ONE move that still has a signal is
+    "the bound account can no longer serve this session".
+
+    Here the current entry does not serve the session's endpoint, so it is not in the candidate
+    set at all: a degraded pool that only returns the fill_first head hands back None, the turn
+    boundary returns, and the session keeps sending requests to an account it cannot use.
+    """
+    import agent.credential_pool as cp
+    from agent.agent_runtime_helpers import quota_aware_turn_boundary
+    monkeypatch.setattr(cp, "get_pool_policy_block",
+                        lambda provider: {"metered_overflow": "not-a-list"})
+    cp._POLICY_WARNED.clear()
+    other = "https://elsewhere.example/v1"
+    _facts("sha256:aaa", [_win(percent=5.0)])     # current, covered, but another endpoint
+    _facts("sha256:bbb", [_win(percent=5.0)])     # the only entry that serves this session
+    pool = _pool([_entry("a", priority=0, fingerprint="sha256:aaa", base_url=other),
+                  _entry("b", priority=1, fingerprint="sha256:bbb")])
+    agent = _Agent(pool, "a")
+    quota_aware_turn_boundary(agent)
+    assert agent.swaps == ["b"]
+    chosen = pool.quota_choose(current_id="a", mode="turn_boundary", endpoint=SHARED_URL)
+    assert chosen is not None and chosen.id == "b"
