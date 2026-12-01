@@ -1210,15 +1210,15 @@ def test_reclaim_readmits_a_benched_covered_account(qdir, quota_aware):
     assert pool.reclaim("b") is not None
 
 # ============================================================================
-# 10. A repair lease is a selection (D46b), and a rejected policy keeps the
-#     stickiness TODAY's behaviour has (D4/D40).
+# 10. A repair lease is a selection (D46b), and a rejected policy inherits
+#     fill_first's rule that priority alone never moves a live session (D4/D40).
 # ============================================================================
 
 
 def test_D46b_the_internal_repair_announces_a_metered_lease(qdir, quota_aware, caplog):
-    """The repair leases its ordered pick BY ID, and an internal explicit id took the eligibility
-    branch that skipped the D46(b) warning: a child could be bound to the metered bucket with no
-    log line at all - the silent billing this policy exists to prevent."""
+    """The repair leases its ordered pick BY ID, and an internal explicit id is a selection like
+    any other: unannounced, a child is bound to the metered bucket with no log line at all - the
+    silent billing this policy exists to prevent."""
     from tools.delegate_tool_child_run import _lease_child_credential
     _facts("sha256:ccc", [_win(percent=100.0, status="rate-limited")])   # metered, spent
     _facts("sha256:aaa", [_win(percent=5.0)])                            # covered, another host
@@ -1237,9 +1237,9 @@ def test_D46b_the_internal_repair_announces_a_metered_lease(qdir, quota_aware, c
 
 
 def test_a_rejected_policy_keeps_a_live_session_put(qdir, quota_aware, monkeypatch, caplog):
-    """D4/D40: a rejected policy orders as fill_first - which is TODAY's behaviour, and today's
-    behaviour has no quota knowledge, so the turn boundary may not move a live session on
-    priority alone (it would cost a full-price re-read for no signal)."""
+    """D4/D40: a rejected policy orders as fill_first, which has no quota knowledge, so the turn
+    boundary may not move a live session on priority alone (it would cost a full-price re-read
+    for no signal)."""
     import agent.credential_pool as cp
     from agent.agent_runtime_helpers import quota_aware_turn_boundary
     monkeypatch.setattr(cp, "get_pool_policy_block",

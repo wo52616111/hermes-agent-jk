@@ -1254,9 +1254,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             return None
         policy, usable = self._quota_policy()
         if not usable:
-            # D40: a rejected policy orders as ``fill_first`` - which is today's behaviour, and
-            # today's behaviour never moves a live session on priority alone. Keeping the current
-            # account costs nothing; moving it costs a full-price re-read for no signal (D4).
+            # D40: a rejected policy orders as ``fill_first``, which has no turn-boundary
+            # checkpoint (D22 adds one only where a quota order is in force), so this pool must
+            # not move a live session on priority alone. Keeping the current account costs
+            # nothing; moving it costs a full-price re-read for no signal (D4).
             if mode == qsel.MODE_TURN_BOUNDARY and current_id is not None:
                 current = next((e for e in available if e.id == current_id), None)
                 if current is not None:
