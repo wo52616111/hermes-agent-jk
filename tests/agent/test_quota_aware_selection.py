@@ -98,7 +98,11 @@ def _entry(entry_id, *, label=None, key=None, fingerprint=None, priority=0, base
     return e
 
 
-def _pool(entries, *, strategy="quota_aware"):
+def _pool(entries):
+    """Build the pool over *entries*. The strategy is NOT a parameter here: ``CredentialPool``
+    resolves it from ``get_pool_strategy`` at construction, so a fill_first scenario monkeypatches
+    that function (as a ``quota_aware`` test overrides it the other way). A ``strategy=`` kwarg the
+    pool ignored made such a test pass while exercising ``quota_aware``."""
     return CredentialPool(PROVIDER, list(entries))
 
 
