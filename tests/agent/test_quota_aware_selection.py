@@ -1269,3 +1269,34 @@ def test_a_rejected_policy_does_not_veto_the_revert(qdir, quota_aware, monkeypat
     agent = _Agent(pool, "b", revert_id="a")
     _revert_credential_rotation(agent)
     assert agent._credential_pool_entry_id == "a"
+
+# ============================================================================
+# 11. The two guards that keep the quota checkpoints out of pools with no
+#     quota order: a fill_first pool still reverts, and a degraded pool still
+#     leaves an account it cannot use (D15/D40).
+# ============================================================================
+
+
+def test_a_fill_first_pool_reverts_without_a_quota_veto(qdir, monkeypatch):
+    """A fill_first pool has no quota order, so the revert takes the plain path even though the
+    PROVIDER exposes per-account usage: ``is_quota_aware()`` is what keeps the quota branch out.
+
+    Without that guard ``quota_policy_usable()`` answers for a policy ``quota_choose()`` then
+    refuses (a fill_first pool returns None), so the revert id is dropped and the session keeps
+    billing the fallback for the rest of its life (#114501).
+    """
+    import agent.credential_pool as cp
+    from agent.agent_runtime_credentials import _revert_credential_rotation
+    monkeypatch.setattr(cp, "get_pool_strategy", lambda provider: "fill_first")
+    monkeypatch.setattr(qs, "_is_quota_aware", lambda provider: False)
+    pool = _pool([_entry("b", priority=0, fingerprint="sha256:bbb"),
+                  _entry("a", priority=1, fingerprint="sha256:aaa")])
+    # Preconditions that make the guard the ONLY thing standing between this pool and the quota
+    # branch: the provider does expose per-account usage, the pool just does not select by it.
+    assert pool.is_quota_aware() is False
+    assert cp._provider_supports_per_account(PROVIDER) is True
+    agent = _Agent(pool, "b", revert_id="a")
+    _revert_credential_rotation(agent)
+    assert agent.swaps == ["a"]
+    assert agent._credential_pool_revert_id is None
+    assert pool.quota_policy_usable() is False
