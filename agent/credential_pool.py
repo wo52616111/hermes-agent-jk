@@ -15,9 +15,9 @@ import time
 import uuid
 import re
 from dataclasses import dataclass, fields, replace
-from datetime import datetime, timezone, UTC
+from datetime import datetime, UTC
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Iterable, Optional
 
 from hermes_constants import OPENROUTER_BASE_URL
 from hermes_cli.config import load_env
@@ -552,7 +552,7 @@ def _provider_supports_per_account(provider: str) -> bool:
         from providers import get_provider_profile
         profile = get_provider_profile(provider)
         return bool(getattr(profile, "supports_per_account_usage", False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -562,7 +562,7 @@ def _provider_bills_when_plan_spent(provider: str) -> bool:
         from providers import get_provider_profile
         profile = get_provider_profile(provider)
         return bool(getattr(profile, "bills_when_plan_spent", False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -574,7 +574,7 @@ def get_pool_policy_block(provider: str) -> dict:
     return block if isinstance(block, dict) else {}
 
 
-def _policy_targets_resolve(targets: list, entries: List[PooledCredential]) -> bool:
+def _policy_targets_resolve(targets: list, entries: list[PooledCredential]) -> bool:
     """Every target must resolve to EXACTLY one entry (D45 precedence, the shared owner).
 
     Uses the same :func:`credential_pool_admin.resolve_entry_target` the CLI uses, so a
@@ -593,7 +593,7 @@ def _policy_targets_resolve(targets: list, entries: List[PooledCredential]) -> b
 # storm the log while the signal still reaches the user. The degrade warnings key on
 # (provider, reason); the D46(a) config warning additionally keys on the effective
 # configuration signature, so it re-fires only when that configuration actually changes.
-_POLICY_WARNED: Set[Tuple[Any, ...]] = set()
+_POLICY_WARNED: set[tuple[Any, ...]] = set()
 
 
 def _warn_policy_once(provider: str, reason: str, message: str) -> None:
@@ -605,7 +605,7 @@ def _warn_policy_once(provider: str, reason: str, message: str) -> None:
                    provider, message)
 
 
-def _metered_config_signature(block: dict) -> Tuple[Any, ...]:
+def _metered_config_signature(block: dict) -> tuple[Any, ...]:
     """A stable identity for the EFFECTIVE metered configuration (D46a).
 
     The D46(a) warning is deduped on this signature, so two selections under one load
@@ -623,7 +623,7 @@ def _metered_config_signature(block: dict) -> Tuple[Any, ...]:
 
 
 def _warn_config_ineffective_once(
-    provider: str, signature: Tuple[Any, ...], message: str,
+    provider: str, signature: tuple[Any, ...], message: str,
 ) -> None:
     """Warning D46(a): the metered configuration did not take effect.
 
@@ -642,7 +642,7 @@ def _warn_config_ineffective_once(
 
 
 def _metered_config_warning(
-    provider: str, entries: List[PooledCredential], block: dict,
+    provider: str, entries: list[PooledCredential], block: dict,
 ) -> Optional[str]:
     """D46(a): the 'configuration did not take effect' message for a billing-capable provider.
 
@@ -684,8 +684,8 @@ def _metered_config_warning(
 
 
 def resolve_selection_policy(
-    provider: str, entries: List[PooledCredential],
-) -> Tuple[Any, bool]:
+    provider: str, entries: list[PooledCredential],
+) -> tuple[Any, bool]:
     """Resolve the ordering policy for a ``quota_aware`` provider (D5/D15/D30/D40/D45).
 
     Returns ``(policy, usable)``. ``usable=False`` means the caller must order as
@@ -722,7 +722,7 @@ def resolve_selection_policy(
     return qsel.Policy(earliest_reset_first=bool(earliest)), True
 
 
-def _order_fill_first(entries: List[PooledCredential]) -> List[PooledCredential]:
+def _order_fill_first(entries: list[PooledCredential]) -> list[PooledCredential]:
     """The degrade order: priority first, stable (mirrors the pre-quota ``fill_first``)."""
     return sorted(entries, key=lambda e: getattr(e, "priority", 0))
 
@@ -1166,12 +1166,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
 
     # ---- quota-aware lifecycle (D42) --------------------------------------
 
-    def start_quota_refresher(self) -> "CredentialPool":
+    def start_quota_refresher(self) -> CredentialPool:
         """Register this pool as a live owner of the process-wide quota refresher (D42)."""
         try:
             from agent import quota_state as qs
             qs.start_refresher(pool=self)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("quota refresher start failed for %s", self.provider, exc_info=True)
         return self
 
@@ -1180,7 +1180,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         try:
             from agent import quota_state as qs
             qs.stop_refresher(pool=self)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("quota refresher stop failed for %s", self.provider, exc_info=True)
 
     def sync_quota_view(self, profile: Optional[str] = None):
@@ -1188,7 +1188,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         try:
             from agent import quota_state as qs
             return qs.update_view(profile or qs.current_profile(), self.provider, pool=self)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("quota view sync failed for %s", self.provider, exc_info=True)
             return None
 
@@ -1210,15 +1210,15 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             return False
         return self._quota_policy()[1]
 
-    def _quota_policy(self) -> Tuple[Any, bool]:
+    def _quota_policy(self) -> tuple[Any, bool]:
         """``(policy, usable)`` over ALL entries (a cooled metered account must still resolve)."""
         return resolve_selection_policy(self.provider, list(self._entries))
 
-    def _quota_states(self, entries: List[PooledCredential], *, now: Optional[datetime] = None) -> dict:
+    def _quota_states(self, entries: list[PooledCredential], *, now: Optional[datetime] = None) -> dict:
         """Per-entry read-time state from the ONE profile-scoped reader (D41). No IO fetch."""
         from agent import quota_state as qs
         from agent import quota_aware_selection as qsel
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         view = qs.read_view(qs.current_profile(), self.provider, now=now, pool=self)
         return qsel.states_from_view(entries, view, now)
 
@@ -1246,7 +1246,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             entry.label or entry.id[:8], self.provider,
         )
 
-    def _quota_pick(self, available: List[PooledCredential], current_id: Optional[str], mode: str, *,
+    def _quota_pick(self, available: list[PooledCredential], current_id: Optional[str], mode: str, *,
                     now: Optional[datetime] = None) -> Optional[PooledCredential]:
         """Choose among *available* by quota (pure decision; reads stored state only)."""
         from agent import quota_aware_selection as qsel
@@ -1263,7 +1263,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 if current is not None:
                     return current
             return _order_fill_first(available)[0]
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         states = self._quota_states(available, now=now)
         chosen = qsel.choose(available, states, policy, current_id, mode, now)
         self._warn_if_overflow(chosen, states)
@@ -1289,7 +1289,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             available = self._readmit_benched_covered(available, endpoint=endpoint)
         return self._quota_pick(available, current_id, mode, now=now)
 
-    def eligible_entries(self) -> List[PooledCredential]:
+    def eligible_entries(self) -> list[PooledCredential]:
         """The entries currently eligible to serve: the same non-cooling/non-dead set
         ``acquire_lease``/``select`` select from (D44). Lets the internal-repair candidate
         filter exclude a cooling entry BEFORE ordering, instead of relying on a refused
@@ -1299,8 +1299,8 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             available, _pending = self._available_entries(clear_expired=True, refresh=False)
             return self._readmit_benched_covered(available)
 
-    def order_entries(self, entries: List[PooledCredential], *,
-                      now: Optional[datetime] = None) -> List[PooledCredential]:
+    def order_entries(self, entries: list[PooledCredential], *,
+                      now: Optional[datetime] = None) -> list[PooledCredential]:
         """Order a caller-supplied candidate set by the pool's selection policy (D44).
 
         The internal-repair path builds its candidate set (endpoint filter) then calls this.
@@ -1312,11 +1312,11 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         policy, usable = self._quota_policy()
         if not usable:
             return _order_fill_first(entries)
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         states = self._quota_states(entries, now=now)
         return qsel.ordered_candidates(entries, states, policy, now)
 
-    def _quota_lease_pick(self, available: List[PooledCredential]) -> Optional[PooledCredential]:
+    def _quota_lease_pick(self, available: list[PooledCredential]) -> Optional[PooledCredential]:
         """Order by quota, then apply the concurrency counter INSIDE the top class (D37/D43).
 
         A covered account at its cap never pushes work to an idle overflow account; if every
@@ -1331,7 +1331,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             below = [e for e in _order_fill_first(available)
                      if self._active_leases.get(e.id, 0) < self._max_concurrent]
             return (below or _order_fill_first(available))[0]
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         states = self._quota_states(available, now=now)
         ordered = qsel.ordered_candidates(available, states, policy, now)
         top_class = qsel.CLASS.get(states.get(ordered[0].id, qsel.UNKNOWN_STATE).state, qsel.CLASS[qsel.UNKNOWN])
@@ -1351,7 +1351,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             return None
         from agent import quota_aware_selection as qsel
         entries = list(self._entries)
-        policy, usable = self._quota_policy()
+        _policy, usable = self._quota_policy()
         if not usable:
             return {"strategy": STRATEGY_FILL_FIRST, "has_covered": None,
                     "counts": {}, "soonest_recovery": None}
@@ -2478,9 +2478,9 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         return available, pending_refresh
 
     def _readmit_benched_covered(
-        self, available: List[PooledCredential], *, model: Optional[str] = None,
+        self, available: list[PooledCredential], *, model: Optional[str] = None,
         endpoint: Optional[str] = None, only_when_no_covered: bool = True,
-    ) -> List[PooledCredential]:
+    ) -> list[PooledCredential]:
         """Re-admit 402-benched entries the quota view still calls covered (D50).
 
         ``_available_entries`` hides a 402'd entry for its whole billing TTL (~1h), so a single
@@ -2511,7 +2511,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         if not extra:
             return available
         from agent import quota_aware_selection as qsel
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if only_when_no_covered and available and any(
             state.state == qsel.COVERED for state in self._quota_states(available, now=now).values()
         ):
@@ -3457,6 +3457,6 @@ def load_pool(provider: str, *, quota_bootstrap: bool = True) -> CredentialPool:
                 if fingerprint:
                     qs.enqueue_refresh(provider, fingerprint)
             pool.sync_quota_view()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("quota-aware bootstrap failed for %s", provider, exc_info=True)
     return pool
