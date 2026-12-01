@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +28,7 @@ from agent.credential_pool import (STATUS_DEAD, STATUS_EXHAUSTED, CredentialPool
 # The pool-level entry points under test (select / _quota_states / acquire_lease) read the real
 # clock, so a frozen NOW makes every NOW-relative cooling deadline expire as wall time passes and
 # the pool tests flip from pass to fail hours after they are written. Anchor the test clock to now.
-NOW = datetime.now(timezone.utc).replace(microsecond=0)
+NOW = datetime.now(UTC).replace(microsecond=0)
 PROVIDER = "opencode-go"
 # Real opencode-go accounts share ONE base_url (spec.md Current State).
 SHARED_URL = "https://opencode.ai/zen/go/v1"
@@ -45,7 +45,7 @@ def qdir(tmp_path, monkeypatch):
     monkeypatch.setattr(qs, "default_fetcher", lambda provider: pytest.fail("real fetch"))
     monkeypatch.setattr(qs, "default_connected", lambda provider: True)
     monkeypatch.setattr(qs, "default_multi_account", lambda provider: False)
-    monkeypatch.setattr(qs, "credential_files", lambda: [])
+    monkeypatch.setattr(qs, "credential_files", list)
     qs._last_touch.clear()
     qs._connected_cache.clear()
     qs.stop_refresher()
@@ -344,7 +344,6 @@ def test_D37_covered_at_cap_never_descends_then_a_real_refusal_moves_it(qdir, qu
     assert pool.acquire_lease("a") == "a"          # A at its cap (default 1)
     assert pool.acquire_lease() == "a"             # overcommit A; never descend to B
     # A real refusal (429) DOES move it.
-    entry = _entry("a", fingerprint="sha256:aaa", key="key-a")
     nxt = pool.mark_exhausted_and_rotate(status_code=429, api_key_hint="key-a", credential_id="a")
     assert nxt is not None and nxt.id == "b"
 
@@ -510,7 +509,7 @@ def test_provider_without_capability_degrades_to_fill_first(qdir, monkeypatch, c
                          priority=0, source="env:A", access_token="k")
     e.extra["secret_fingerprint"] = "sha256:aaa"
     with caplog.at_level(logging.WARNING):
-        policy, usable = resolve_selection_policy("anthropic", [e])
+        _policy, usable = resolve_selection_policy("anthropic", [e])
     assert usable is False
     assert any("degraded to fill_first" in r.message for r in caplog.records)
 
