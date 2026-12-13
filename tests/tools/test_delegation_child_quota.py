@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools.delegate_tool_dispatch import _refresh_child_quota
+from agent.subagents.batch import _refresh_child_quota
 
 
 def test_child_end_refreshes_quota_for_the_child_provider():

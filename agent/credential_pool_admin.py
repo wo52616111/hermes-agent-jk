@@ -33,6 +33,27 @@ def resolve_entry_target(
         if str(getattr(entry, "label", "") or "").strip()
         and raw.lower() == str(entry.label).strip().lower()
     ]
+
+    # A pure-digit target is an index, never a label: otherwise a numeric label silently shadows
+    # the numbered position a destructive command shows in `auth list`, and the ambiguous-label
+    # advice ("use the numeric index") becomes unreachable. isdecimal() admits only strings int()
+    # can parse; isdigit() would also admit codepoints like superscript '2' which raise here.
+    if raw.isdecimal():
+        try:
+            index = int(raw)
+        except ValueError:
+            # Beyond int()'s str-digit cap; it can never be an index, so the label rules decide.
+            index = None
+        if index is not None:
+            if 1 <= index <= len(entries):
+                return index, entries[index - 1], None
+            if label_hits:
+                return None, None, (
+                    f'No credential #{index}. A credential is labelled "{raw}"; '
+                    "a digit target always means the numbered position, "
+                    "so address it by entry id (see `hermes auth list`).")
+            return None, None, f"No credential #{index}."
+
     if len(label_hits) == 1:
         return label_hits[0][0], label_hits[0][1], None
     if len(label_hits) > 1:
@@ -50,11 +71,6 @@ def resolve_entry_target(
     if len(env_hits) > 1:
         return None, None, f'Ambiguous credential source "{env_ref}". Use the numeric index or entry id instead.'
 
-    if raw.isdigit():
-        index = int(raw)
-        if 1 <= index <= len(entries):
-            return index, entries[index - 1], None
-        return None, None, f"No credential #{index}."
     return None, None, f'No credential matching "{raw}".'
 
 
@@ -63,7 +79,8 @@ def _cleared_status_copy(entry: PooledCredential) -> PooledCredential:
 
     # The reset marker lets a live pool in another process tell "reset after my cooldown" from
     # "never had a status" — both read as bare None on disk (#89415).
-    return replace(entry, **_CLEAR_STATUS, model_cooldowns=None, status_cleared_at=time.time(),
+    return replace(entry, **_CLEAR_STATUS, model_cooldowns=None, model_cooldown_kinds=None,
+                   status_cleared_at=time.time(),
                    extra={k: v for k, v in entry.extra.items() if k != "failure_reason"})
 
 
@@ -112,7 +129,7 @@ class CredentialPoolAdminMixin:
                 return None
             removed = self._entries.pop(index - 1)
             self._entries = [replace(e, priority=p) for p, e in enumerate(self._entries)]
-            self._persist(removed_ids=[removed.id])
+            self._persist(removed_ids=[removed.id], preserve_disk_order=False)
             if self._current_id == removed.id:
                 self._current_id = None
             return removed
@@ -131,7 +148,7 @@ class CredentialPoolAdminMixin:
             # Apply load-time ordering now so the reported position survives reload.
             _normalize_pool_priorities(self.provider, entries)
             self._entries = sorted(entries, key=lambda e: e.priority)
-            self._persist()
+            self._persist(preserve_disk_order=False)
             return self._find(lambda e: e.id == credential_id)
 
     def resolve_target(self, target: Any) -> tuple[Optional[int], Optional[PooledCredential], Optional[str]]:
@@ -145,7 +162,7 @@ class CredentialPoolAdminMixin:
             write_credential_pool,
         )
         from hermes_cli import auth as auth_mod
-        from hermes_cli.auth_oauth_grants import SINGLE_USE_REFRESH_POOL_PROVIDERS
+        from hermes_cli.auth_oauth_grants import uses_single_use_refresh_grants
 
         with self._lock:
             entry = replace(entry, priority=_next_priority(self._entries))
@@ -156,7 +173,7 @@ class CredentialPoolAdminMixin:
             # ``_persist`` would send the new row to the update-only root merge,
             # which drops it (#103694).
             profile_borrows = (
-                self.provider in SINGLE_USE_REFRESH_POOL_PROVIDERS
+                uses_single_use_refresh_grants(self.provider)
                 and not _profile_owns_pool_provider(self.provider)
                 and _borrowed_single_use_pool_root() is not None
             )

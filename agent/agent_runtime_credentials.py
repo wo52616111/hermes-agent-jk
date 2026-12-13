@@ -23,6 +23,8 @@ def _revert_credential_rotation(agent) -> None:
         logger.warning("Credential revert check failed: %s", exc)
         return
     if entry is None:
+        if not any(getattr(e, "id", None) == revert_id for e in pool.entries()):
+            agent._credential_pool_revert_id = None  # removed meanwhile: there is nothing to go back to
         return  # still cooling down; check again next turn
     if getattr(pool, "quota_policy_usable", lambda: False)():
         # D22/D43: never proactively revert onto a non-covered entry while the session's

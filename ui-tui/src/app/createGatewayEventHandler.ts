@@ -72,6 +72,7 @@ import {
   stderrProblemActivity
 } from './userMessages.js'
 import { handleVoiceCapture } from './voicePartialStore.js'
+import { readReplyAloud } from './voiceReadAloud.js'
 import { isWakeUserDisabled } from './wakeState.js'
 
 const NO_PROVIDER_RE = /\bNo (?:LLM|inference) provider configured\b/i
@@ -817,6 +818,14 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
 
   // display.bell_on_prompt — BEL whenever a blocking prompt modal opens
   // (same mechanism as bell_on_complete; works over SSH, triggers tmux bell-action).
+  const ringCompleteBell = () => {
+    if (bellOnComplete && stdout?.isTTY) {
+      stdout.write('\x07')
+    }
+  }
+
+  const onVoiceError = (e: unknown) => sys(t('session.input.voiceError', rpcErrorMessage(e)))
+
   const ringPromptBell = () => {
     if (bellOnPrompt && stdout?.isTTY) {
       stdout.write('\x07')
@@ -1126,7 +1135,7 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
       .then(cfg => {
         if (!cfg?.config?.display?.tui_auto_resume_recent) {
           patchUiState({ status: t('gatewayMsg.status.forgingSession') })
-          newSession()
+          void newSession()
           scheduleStartupPrompt()
 
           return
@@ -1144,13 +1153,13 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
           }
 
           patchUiState({ status: t('gatewayMsg.status.forgingSession') })
-          newSession()
+          void newSession()
           scheduleStartupPrompt()
         })
       })
       .catch(() => {
         patchUiState({ status: t('gatewayMsg.status.forgingSession') })
-        newSession()
+        void newSession()
         scheduleStartupPrompt()
       })
   }
@@ -1842,9 +1851,8 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
         // `/usage` on the shared gateway reads this admission's committed result.
         noteCanonicalCompletion(ev.session_id, (ev.payload as { admission_id?: unknown } | undefined)?.admission_id)
 
-        const { finalMessages, finalText, interruptedReply, wasInterrupted } = turnController.recordMessageComplete(
-          ev.payload ?? {}
-        )
+        const { finalMessages, finalText, interruptedReply, spokenText, wasInterrupted } =
+          turnController.recordMessageComplete(ev.payload ?? {})
 
         // Ctrl+C sealed the reply before the agent stopped streaming: take the
         // persisted partial so the screen shows what state.db (and the next
@@ -1889,12 +1897,12 @@ export function createGatewayEventHandler(ctx: GatewayEventHandlerContext): (ev:
 
           msgs.forEach(appendMessage)
 
+          readReplyAloud(gw, rpc, failed ? '' : spokenText, onVoiceError)
+
           // Pet beat: celebrate a finished plan, otherwise a clean-finish wave.
           flashPet(isTodoDone(getTurnState().todos) ? 'jump' : 'wave')
 
-          if (bellOnComplete && stdout?.isTTY) {
-            stdout.write('\x07')
-          }
+          ringCompleteBell()
         }
 
         setStatus('ready')

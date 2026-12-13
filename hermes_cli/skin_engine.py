@@ -511,6 +511,13 @@ def _default_home_skin_name() -> str:
     return "default"
 
 
+def configured_skin_name(config: object) -> str:
+    """Normalized ``display.skin`` setting (``"default"`` when config, display, or skin is malformed)."""
+    display = config.get("display") if isinstance(config, dict) else None
+    skin_name = display.get("skin", "default") if isinstance(display, dict) else "default"
+    return skin_name.strip() if isinstance(skin_name, str) and skin_name.strip() else "default"
+
+
 def init_skin_from_config(config: dict) -> None:
     """Initialize the active skin from CLI config at startup."""
     display = config.get("display") or {}
